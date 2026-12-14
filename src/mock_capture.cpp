@@ -7,6 +7,7 @@
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <thread>
 #include <vector>
 
 #include "mock_samples.hpp"
@@ -73,7 +74,7 @@ const ImageSet &surface_samples() {
     return samples;
 }
 
-size_t random_sample_index(size_t count) {
+uint64_t next_random() {
     static std::atomic<uint64_t> state(
         static_cast<uint64_t>(
             std::chrono::high_resolution_clock::now().time_since_epoch().count()));
@@ -81,7 +82,28 @@ size_t random_sample_index(size_t count) {
     value ^= value >> 12;
     value ^= value << 25;
     value ^= value >> 27;
-    return static_cast<size_t>(value % count);
+    return value;
+}
+
+size_t random_sample_index(size_t count) {
+    return static_cast<size_t>(next_random() % count);
+}
+
+// 模拟真实相机抓图耗时：0.2~0.4 秒随机，中心约 0.3 秒。
+void simulate_capture_delay() {
+    std::this_thread::sleep_for(
+        std::chrono::milliseconds(200 + next_random() % 201));
+}
+
+// 模拟 UVC 打开设备时的预热耗时：每帧约 0.6~1.2 秒随机，3 帧约 2~4 秒。
+void simulate_uvc_warmup(int warmup_frames) {
+    uint64_t total_ms = 0;
+    for (int frame = 0; frame < warmup_frames; ++frame) {
+        total_ms += 600 + next_random() % 601;
+    }
+    if (total_ms > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(total_ms));
+    }
 }
 
 int copy_sample(
@@ -140,6 +162,7 @@ int hcnet_thermal_capture_jpeg(
     }
     try {
         std::lock_guard<std::mutex> lock(handle->mutex);
+        simulate_capture_delay();
         return copy_sample(thermal_samples(), buffer, buffer_size, out_size);
     } catch (const std::bad_alloc &) {
         return HCNET_THERMAL_ERR_OUT_OF_MEMORY;
@@ -170,6 +193,7 @@ int hcnet_thermal_uvc_open(
         warmup_frames < 0) {
         return HCNET_THERMAL_ERR_INVALID_ARGUMENT;
     }
+    simulate_uvc_warmup(warmup_frames);
     try {
         *out_handle = new hcnet_thermal_uvc_handle();
         return HCNET_THERMAL_OK;
@@ -193,6 +217,7 @@ int hcnet_thermal_uvc_capture_jpeg(
     }
     try {
         std::lock_guard<std::mutex> lock(handle->mutex);
+        simulate_capture_delay();
         return copy_sample(surface_samples(), buffer, buffer_size, out_size);
     } catch (const std::bad_alloc &) {
         return HCNET_THERMAL_ERR_OUT_OF_MEMORY;
